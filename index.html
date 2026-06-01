@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    
+    <!-- Metaetiquetas para experiencia de App Nativa en iOS/Android -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#000000">
+    <meta name="format-detection" content="telephone=no">
+    
+    <title>Cierre de Caja - Clásicos Pucón</title>
+    
+    <!-- Librerías Externas (CDN) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap');
+        
+        body { 
+            font-family: 'Inter', sans-serif; 
+            background-color: #000000;
+            color: #FFFFFF;
+            margin: 0;
+            overflow-x: hidden;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-overflow-scrolling: touch; /* Scroll suave en iOS */
+        }
+
+        .brand-font {
+            font-weight: 900;
+            font-style: italic;
+            text-transform: uppercase;
+            letter-spacing: -0.04em;
+        }
+
+        /* Área oculta para generar el PDF en Alta Definición (No tocar) */
+        #pdf-capture-area {
+            width: 900px; /* Ancho fijo para consistencia */
+            position: absolute;
+            left: -9999px;
+            top: 0;
+            background: white;
+            color: black;
+            font-family: 'Inter', sans-serif;
+        }
+
+        .input-dark {
+            background: #18181B;
+            border: 1px solid #27272A;
+            border-radius: 0.75rem;
+            padding: 1rem;
+            width: 100%;
+            outline: none;
+            color: white;
+            font-weight: 600;
+            /* 16px evita zoom en iOS */
+            font-size: 16px; 
+            transition: all 0.2s;
+        }
+        .input-dark:focus { 
+            border-color: #DB2777; 
+            box-shadow: 0 0 0 2px rgba(219, 39, 119, 0.2); 
+        }
+        
+        .textarea-dark {
+            background: #18181B;
+            border: 1px solid #27272A;
+            border-radius: 0.75rem;
+            padding: 1rem;
+            width: 100%;
+            outline: none;
+            color: white;
+            font-weight: 500;
+            font-size: 16px;
+            min-height: 100px;
+            resize: none;
+            transition: all 0.2s;
+        }
+        .textarea-dark:focus {
+            border-color: #FACC15;
+            box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.2);
+        }
+
+        /* Ajustes para iPhone con Notch */
+        .safe-top {
+            padding-top: env(safe-area-inset-top);
+        }
+        .safe-bottom {
+            padding-bottom: env(safe-area-inset-bottom);
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // --- ICONOS ---
+        const Icon = ({ name, size = 24, className = "" }) => {
+            const [svg, setSvg] = useState("");
+            useEffect(() => {
+                if (window.lucide && window.lucide.icons[name]) {
+                    setSvg(window.lucide.icons[name].toSvg({ size, class: className }));
+                }
+            }, [name]);
+            return <span dangerouslySetInnerHTML={{ __html: svg }} />;
+        };
+
+        const ADMIN_PASSWORD = "pucon2024";
+
+        function App() {
+            // --- ESTADO INICIAL ---
+            const [formData, setFormData] = useState({
+                encargado: '', 
+                sucursal: 'VILLARRICA', 
+                fecha: new Date().toLocaleDateString('en-CA'), 
+                turno: 'MAÑANA',
+                realEfectivo: '', sistemaEfectivo: '', 
+                realTarjeta: '', sistemaTarjeta: '',
+                montoPedidosYa: '',
+                montoUberEats: '',
+                montoRappi: '',
+                montoJunaeb: '',
+                comentarios: ''
+            });
+
+            const [photo, setPhoto] = useState(null);
+            const [isGenerating, setIsGenerating] = useState(false);
+            
+            const captureAreaRef = useRef(null);
+            const fileInputRef = useRef(null);
+
+            // --- 1. CARGAR DATOS GUARDADOS AL INICIAR ---
+            useEffect(() => {
+                const savedData = localStorage.getItem('clasicos_form_data');
+                const savedPhoto = localStorage.getItem('clasicos_photo_data');
+                
+                if (savedData) {
+                    try {
+                        const parsedData = JSON.parse(savedData);
+                        // Solo recuperamos si es del mismo día
+                        if (parsedData.fecha === new Date().toLocaleDateString('en-CA')) {
+                            setFormData(parsedData);
+                        }
+                    } catch (e) { console.error("Error cargando datos", e); }
+                }
+                if (savedPhoto) {
+                    setPhoto(savedPhoto);
+                }
+            }, []);
+
+            // --- 2. GUARDAR DATOS LOCALMENTE AL CAMBIAR ---
+            useEffect(() => {
+                localStorage.setItem('clasicos_form_data', JSON.stringify(formData));
+            }, [formData]);
+
+            // --- FORMATO DE MONEDA ($ y PUNTOS) ---
+            const formatCurrency = (value) => {
+                if (!value) return '';
+                const number = value.replace(/\D/g, '');
+                if (number === '') return '';
+                const formatted = new Intl.NumberFormat('es-CL').format(number);
+                return '$ ' + formatted;
+            };
+
+            const handleMoneyChange = (e) => {
+                const { name, value } = e.target;
+                const formattedValue = formatCurrency(value);
+                setFormData(prev => ({ ...prev, [name]: formattedValue }));
+            };
+
+            const handleInputChange = (e) => {
+                const { name, value } = e.target;
+                setFormData(prev => ({ ...prev, [name]: value }));
+            };
+
+            const handlePhoto = (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    const reader = new FileReader();
+                    reader.onload = (en) => {
+                        const result = en.target.result;
+                        setPhoto(result);
+                        try {
+                            localStorage.setItem('clasicos_photo_data', result);
+                        } catch (err) {
+                            console.log("Foto demasiado grande para localStorage");
+                        }
+                    };
+                    reader.readAsDataURL(file);
+                }
+            };
+
+            const clearPhoto = (e) => {
+                e.stopPropagation();
+                setPhoto(null);
+                localStorage.removeItem('clasicos_photo_data');
+            };
+
+            // --- GENERACIÓN DE PDF ROBUSTA ---
+            const generatePDF = async () => {
+                if (isGenerating) return;
+                setIsGenerating(true);
+                try {
+                    // 1. Scroll al principio para evitar problemas de renderizado
+                    window.scrollTo(0, 0);
+                    // Espera técnica para que las imágenes carguen en el "Shadow DOM"
+                    await new Promise(r => setTimeout(r, 1000));
+
+                    const element = captureAreaRef.current;
+                    const canvas = await html2canvas(element, { 
+                        scale: 2, // Alta calidad (Retina)
+                        useCORS: true, 
+                        backgroundColor: "#FFFFFF",
+                        logging: false
+                    });
+                    
+                    const imgData = canvas.toDataURL('image/jpeg', 0.9);
+                    const { jsPDF } = window.jspdf;
+                    
+                    // Calcular altura dinámica para papel largo
+                    const pdfWidth = 210; // mm (A4 width)
+                    const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
+                    
+                    const pdf = new jsPDF({ 
+                        orientation: 'p', 
+                        unit: 'mm', 
+                        format: [pdfWidth, pdfHeight] 
+                    });
+                    
+                    pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight);
+                    
+                    // Nombre limpio para el archivo
+                    const safeSucursal = (formData.sucursal || 'CAJA').replace(/[^a-z0-9]/gi, '_').toUpperCase();
+                    const fileName = `CIERRE_${safeSucursal}_${formData.fecha}.pdf`;
+                    
+                    if (navigator.share) {
+                        const blob = pdf.output('blob');
+                        const file = new File([blob], fileName, { type: 'application/pdf' });
+                        await navigator.share({ 
+                            files: [file], 
+                            title: 'Cierre de Caja',
+                            text: `Reporte ${formData.sucursal} - ${formData.fecha}`
+                        });
+                    } else {
+                        pdf.save(fileName);
+                    }
+                } catch (error) { 
+                    console.error(error);
+                    alert("Error al generar PDF. Intenta de nuevo."); 
+                }
+                setIsGenerating(false);
+            };
+
+            return (
+                <div className="min-h-screen pb-40 safe-top">
+                    {/* BARRA SUPERIOR */}
+                    <nav className="bg-zinc-900 border-b border-zinc-800 p-4 sticky top-0 z-50 shadow-2xl">
+                        <div className="flex justify-between items-center mb-4">
+                            <div className="flex flex-col">
+                                <h1 className="brand-font text-xl leading-none text-pink-500">CLASICOS <span className="text-white">PUCON</span></h1>
+                                <span className="text-[10px] font-bold text-zinc-500 tracking-[0.2em] mt-1 uppercase">Cierre de Caja v4.0</span>
+                            </div>
+                        </div>
+                        
+                        <div className="flex bg-black p-1 rounded-xl border border-zinc-800 shadow-inner">
+                            {['MAÑANA', 'TARDE'].map(t => (
+                                <button key={t} onClick={() => setFormData({...formData, turno: t})} className={`w-1/2 py-3 rounded-lg text-[11px] font-black transition-all ${formData.turno === t ? 'bg-pink-600 text-white shadow-lg' : 'text-zinc-600'}`}>{t}</button>
+                            ))}
+                        </div>
+                    </nav>
+
+                    <main className="max-w-xl mx-auto p-5 space-y-8 mt-2 safe-bottom">
+                        {/* 1. IDENTIFICACIÓN */}
+                        <section className="space-y-5">
+                            <div>
+                                <label className="text-[10px] font-black text-zinc-500 uppercase tracking-widest mb-2 block ml-2">Responsable</label>
+                                <input name="encargado" className="input-dark uppercase" placeholder="Nombre completo" value={formData.encargado} onChange={handleInputChange} />
+                            </div>
+                            <div className="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label className="text-[10px] font-black text-zinc-500 uppercase tracking-widest mb-2 block ml-2">Sucursal</label>
+                                    <select name="sucursal" className="input-dark uppercase" onChange={handleInputChange} value={formData.sucursal}>
+                                        <option value="VILLARRICA">VILLARRICA</option>
+                                        <option value="PUCON">PUCON</option>
+                                        <option value="PANGUIPULLI">PANGUIPULLI</option>
+                                        <option value="TEMUCO">TEMUCO</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="text-[10px] font-black text-zinc-500 uppercase tracking-widest mb-2 block ml-2">Fecha</label>
+                                    <input name="fecha" type="date" className="input-dark" value={formData.fecha} onChange={handleInputChange} />
+                                </div>
+                            </div>
+                        </section>
+
+                        {/* 2. FINANZAS PRINCIPALES */}
+                        <section className="grid grid-cols-1 gap-6">
+                            {/* EFECTIVO */}
+                            <div className="bg-zinc-900 p-6 rounded-3xl border border-zinc-800 shadow-xl">
+                                <h3 className="text-pink-500 font-black text-sm uppercase tracking-widest mb-5 flex items-center gap-2">
+                                    <Icon name="banknote" /> Efectivo
+                                </h3>
+                                <div className="space-y-4">
+                                    <div>
+                                        <label className="text-[9px] font-bold text-zinc-500 uppercase block mb-1 ml-1">Monto Real en Caja</label>
+                                        <input 
+                                            name="realEfectivo" 
+                                            type="text" 
+                                            inputMode="decimal" 
+                                            placeholder="$ 0" 
+                                            value={formData.realEfectivo} 
+                                            className="input-dark text-pink-500 text-2xl" 
+                                            onChange={handleMoneyChange} 
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="text-[9px] font-bold text-zinc-600 uppercase block mb-1 ml-1">Monto por Sistema</label>
+                                        <input 
+                                            name="sistemaEfectivo" 
+                                            type="text" 
+                                            inputMode="decimal" 
+                                            placeholder="$ 0" 
+                                            value={formData.sistemaEfectivo} 
+                                            className="input-dark opacity-60" 
+                                            onChange={handleMoneyChange} 
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* TARJETAS */}
+                            <div className="bg-zinc-900 p-6 rounded-3xl border border-zinc-800 shadow-xl">
+                                <h3 className="text-yellow-500 font-black text-sm uppercase tracking-widest mb-5 flex items-center gap-2">
+                                    <Icon name="credit-card" /> Tarjetas
+                                </h3>
+                                <div className="space-y-4">
+                                    <div>
+                                        <label className="text-[9px] font-bold text-zinc-500 uppercase block mb-1 ml-1">Total Vouchers</label>
+                                        <input 
+                                            name="realTarjeta" 
+                                            type="text" 
+                                            inputMode="decimal" 
+                                            placeholder="$ 0" 
+                                            value={formData.realTarjeta} 
+                                            className="input-dark text-yellow-500 text-2xl" 
+                                            onChange={handleMoneyChange} 
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="text-[9px] font-bold text-zinc-600 uppercase block mb-1 ml-1">Monto por Sistema</label>
+                                        <input 
+                                            name="sistemaTarjeta" 
+                                            type="text" 
+                                            inputMode="decimal" 
+                                            placeholder="$ 0" 
+                                            value={formData.sistemaTarjeta} 
+                                            className="input-dark opacity-60" 
+                                            onChange={handleMoneyChange} 
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+
+                        {/* 3. PLATAFORMAS (4 Columnas) */}
+                        <section className="bg-zinc-900 p-6 rounded-3xl border border-zinc-800 shadow-xl">
+                            <h3 className="text-white font-black text-sm uppercase tracking-widest mb-5 flex items-center gap-2">
+                                <Icon name="shopping-bag" className="text-purple-500" /> Plataformas
+                            </h3>
+                            <div className="grid grid-cols-2 gap-6">
+                                {/* Pedidos Ya */}
+                                <div>
+                                    <label className="text-[9px] font-bold text-purple-400 uppercase block mb-1 ml-1">Pedidos Ya</label>
+                                    <input 
+                                        name="montoPedidosYa" 
+                                        type="text" 
+                                        inputMode="decimal" 
+                                        placeholder="$ 0" 
+                                        value={formData.montoPedidosYa} 
+                                        className="input-dark text-purple-400 font-bold" 
+                                        onChange={handleMoneyChange} 
+                                    />
+                                </div>
+                                {/* Uber Eats */}
+                                <div>
+                                    <label className="text-[9px] font-bold text-green-400 uppercase block mb-1 ml-1">Uber Eats</label>
+                                    <input 
+                                        name="montoUberEats" 
+                                        type="text" 
+                                        inputMode="decimal" 
+                                        placeholder="$ 0" 
+                                        value={formData.montoUberEats} 
+                                        className="input-dark text-green-400 font-bold" 
+                                        onChange={handleMoneyChange} 
+                                    />
+                                </div>
+                                {/* Rappi */}
+                                <div>
+                                    <label className="text-[9px] font-bold text-orange-400 uppercase block mb-1 ml-1">Rappi</label>
+                                    <input 
+                                        name="montoRappi" 
+                                        type="text" 
+                                        inputMode="decimal" 
+                                        placeholder="$ 0" 
+                                        value={formData.montoRappi} 
+                                        className="input-dark text-orange-400 font-bold" 
+                                        onChange={handleMoneyChange} 
+                                    />
+                                </div>
+                                {/* Junaeb */}
+                                <div>
+                                    <label className="text-[9px] font-bold text-blue-400 uppercase block mb-1 ml-1">Junaeb</label>
+                                    <input 
+                                        name="montoJunaeb" 
+                                        type="text" 
+                                        inputMode="decimal" 
+                                        placeholder="$ 0" 
+                                        value={formData.montoJunaeb} 
+                                        className="input-dark text-blue-400 font-bold" 
+                                        onChange={handleMoneyChange} 
+                                    />
+                                </div>
+                            </div>
+                        </section>
+
+                        {/* 4. COMENTARIOS */}
+                        <section>
+                            <label className="text-[10px] font-black text-zinc-500 uppercase tracking-widest mb-2 block ml-2">Comentarios Generales</label>
+                            <textarea 
+                                name="comentarios" 
+                                placeholder="Escribe aquí cualquier observación del turno..." 
+                                value={formData.comentarios} 
+                                onChange={handleInputChange} 
+                                className="textarea-dark"
+                            ></textarea>
+                        </section>
+
+                        {/* 5. FOTO EVIDENCIA */}
+                        <section className="bg-zinc-900 border-2 border-dashed border-zinc-800 rounded-3xl p-8 text-center cursor-pointer hover:bg-zinc-800/50 transition-colors" onClick={() => fileInputRef.current.click()}>
+                            <input type="file" ref={fileInputRef} onChange={handlePhoto} accept="image/*" capture="environment" className="hidden" />
+                            {photo ? (
+                                <div className="relative" onClick={(e) => e.stopPropagation()}>
+                                    <img src={photo} className="rounded-2xl w-full h-64 object-cover shadow-2xl" />
+                                    <button onClick={clearPhoto} className="absolute -top-3 -right-3 bg-red-600 text-white p-3 rounded-full shadow-lg hover:scale-110 transition-transform"><Icon name="trash-2" /></button>
+                                </div>
+                            ) : (
+                                <div className="flex flex-col items-center gap-3 text-zinc-600">
+                                    <div className="bg-zinc-800 p-4 rounded-full"><Icon name="camera" size={32} className="text-zinc-500" /></div>
+                                    <span className="text-xs font-black uppercase tracking-widest">Tomar Foto del Cierre</span>
+                                </div>
+                            )}
+                        </section>
+                    </main>
+
+                    {/* BOTÓN FLOTANTE */}
+                    <div className="fixed bottom-0 left-0 right-0 p-6 bg-black/90 backdrop-blur-xl border-t border-zinc-800 z-50 safe-bottom">
+                        <button onClick={generatePDF} disabled={isGenerating} className="w-full py-6 rounded-2xl bg-pink-600 text-white font-black text-sm flex items-center justify-center gap-3 shadow-[0_10px_40px_rgba(219,39,119,0.4)] active:scale-95 transition-all hover:bg-pink-500">
+                            {isGenerating ? "GENERANDO PDF..." : <><Icon name="file-text" /> GENERAR REPORTE OFICIAL</>}
+                        </button>
+                    </div>
+
+                    {/* --- ÁREA DE RENDERIZADO DEL PDF (OCULTA) --- */}
+                    <div id="pdf-capture-area" ref={captureAreaRef}>
+                        <div style={{ padding: '60px', border: '20px solid #DB2777', backgroundColor: 'white' }}>
+                            
+                            {/* CABECERA */}
+                            <div style={{ textAlign: 'center', marginBottom: '40px' }}>
+                                <h1 style={{ fontSize: '64px', fontWeight: '900', color: '#DB2777', margin: '0', fontStyle: 'italic', letterSpacing: '-2px' }}>CLASICOS PUCON</h1>
+                                <div style={{ width: '100px', height: '6px', background: '#FACC15', margin: '20px auto' }}></div>
+                                <p style={{ fontSize: '24px', fontWeight: '800', color: '#374151', textTransform: 'uppercase', letterSpacing: '6px' }}>Reporte de Cierre de Caja</p>
+                            </div>
+
+                            {/* TURNO DESTACADO */}
+                            <div style={{ backgroundColor: '#18181B', color: '#FACC15', padding: '40px', borderRadius: '30px', textAlign: 'center', marginBottom: '50px' }}>
+                                <p style={{ fontSize: '18px', fontWeight: '800', textTransform: 'uppercase', margin: '0 0 10px 0', color: '#FFFFFF', opacity: 0.8 }}>TURNO REGISTRADO</p>
+                                <p style={{ fontSize: '100px', fontWeight: '900', margin: '0', letterSpacing: '4px', lineHeight: 1 }}>{formData.turno}</p>
+                            </div>
+
+                            {/* DATOS GENERALES */}
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '30px', marginBottom: '50px' }}>
+                                <div style={{ background: '#F3F4F6', padding: '30px', borderRadius: '25px' }}>
+                                    <p style={{ fontSize: '14px', color: '#6B7280', fontWeight: '900', textTransform: 'uppercase', marginBottom: '10px' }}>Responsable</p>
+                                    <p style={{ fontSize: '32px', fontWeight: '800', margin: '0', textTransform: 'uppercase', color: '#111827' }}>{formData.encargado || '---'}</p>
+                                </div>
+                                <div style={{ background: '#F3F4F6', padding: '30px', borderRadius: '25px' }}>
+                                    <p style={{ fontSize: '14px', color: '#6B7280', fontWeight: '900', textTransform: 'uppercase', marginBottom: '10px' }}>Sucursal / Fecha</p>
+                                    <p style={{ fontSize: '32px', fontWeight: '800', margin: '0', color: '#111827' }}>{formData.sucursal.toUpperCase()} <br/><span style={{fontSize: '24px', opacity: 0.6}}>{formData.fecha}</span></p>
+                                </div>
+                            </div>
+
+                            {/* CAJA DE EFECTIVO */}
+                            <div style={{ background: '#FDF2F8', padding: '40px', borderRadius: '40px', marginBottom: '30px', border: '4px solid #FBCFE8' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', marginBottom: '20px' }}>
+                                    <div style={{ width: '40px', height: '40px', background: '#DB2777', borderRadius: '50%', marginRight: '15px' }}></div>
+                                    <h3 style={{ fontSize: '28px', color: '#DB2777', fontWeight: '900', textTransform: 'uppercase', margin: 0 }}>Efectivo</h3>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+                                    <div>
+                                        <p style={{ fontSize: '14px', fontWeight: '800', color: '#BE185D', margin: '0 0 5px 0' }}>REAL EN CAJA</p>
+                                        <p style={{ fontSize: '72px', fontWeight: '900', margin: '0', color: '#831843' }}>{formData.realEfectivo || '$ 0'}</p>
+                                    </div>
+                                    <div style={{ textAlign: 'right' }}>
+                                        <p style={{ fontSize: '14px', fontWeight: '800', color: '#9CA3AF', margin: '0 0 5px 0' }}>SISTEMA</p>
+                                        <p style={{ fontSize: '40px', fontWeight: '800', color: '#6B7280', margin: '0' }}>{formData.sistemaEfectivo || '$ 0'}</p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* CAJA DE TARJETAS */}
+                            <div style={{ background: '#FEFCE8', padding: '40px', borderRadius: '40px', marginBottom: '60px', border: '4px solid #FEF08A' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', marginBottom: '20px' }}>
+                                    <div style={{ width: '40px', height: '40px', background: '#CA8A04', borderRadius: '50%', marginRight: '15px' }}></div>
+                                    <h3 style={{ fontSize: '28px', color: '#CA8A04', fontWeight: '900', textTransform: 'uppercase', margin: 0 }}>Tarjetas</h3>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+                                    <div>
+                                        <p style={{ fontSize: '14px', fontWeight: '800', color: '#A16207', margin: '0 0 5px 0' }}>REAL VOUCHERS</p>
+                                        <p style={{ fontSize: '72px', fontWeight: '900', margin: '0', color: '#713F12' }}>{formData.realTarjeta || '$ 0'}</p>
+                                    </div>
+                                    <div style={{ textAlign: 'right' }}>
+                                        <p style={{ fontSize: '14px', fontWeight: '800', color: '#9CA3AF', margin: '0 0 5px 0' }}>SISTEMA</p>
+                                        <p style={{ fontSize: '40px', fontWeight: '800', color: '#6B7280', margin: '0' }}>{formData.sistemaTarjeta || '$ 0'}</p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* PLATAFORMES AL PDF (4 Columnas) */}
+                            <div style={{ background: '#F3F4F6', padding: '40px', borderRadius: '40px', marginBottom: '40px' }}>
+                                <h3 style={{ fontSize: '24px', color: '#4B5563', fontWeight: '900', textTransform: 'uppercase', marginBottom: '30px', borderBottom: '2px solid #E5E7EB', paddingBottom: '15px' }}>Otras Formas de Pago</h3>
+                                
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '40px' }}>
+                                    {/* Pedidos Ya */}
+                                    <div>
+                                        <p style={{ fontSize: '16px', fontWeight: '900', color: '#A855F7', marginBottom: '10px', textTransform: 'uppercase' }}>Pedidos Ya</p>
+                                        <span style={{ fontSize: '36px', fontWeight: '900', color: '#111827' }}>{formData.montoPedidosYa || '$ 0'}</span>
+                                    </div>
+
+                                    {/* Uber Eats */}
+                                    <div>
+                                        <p style={{ fontSize: '16px', fontWeight: '900', color: '#10B981', marginBottom: '10px', textTransform: 'uppercase' }}>Uber Eats</p>
+                                        <span style={{ fontSize: '36px', fontWeight: '900', color: '#111827' }}>{formData.montoUberEats || '$ 0'}</span>
+                                    </div>
+
+                                    {/* Rappi */}
+                                    <div>
+                                        <p style={{ fontSize: '16px', fontWeight: '900', color: '#F97316', marginBottom: '10px', textTransform: 'uppercase' }}>Rappi</p>
+                                        <span style={{ fontSize: '36px', fontWeight: '900', color: '#111827' }}>{formData.montoRappi || '$ 0'}</span>
+                                    </div>
+
+                                    {/* Junaeb */}
+                                    <div>
+                                        <p style={{ fontSize: '16px', fontWeight: '900', color: '#3B82F6', marginBottom: '10px', textTransform: 'uppercase' }}>Junaeb</p>
+                                        <span style={{ fontSize: '36px', fontWeight: '900', color: '#111827' }}>{formData.montoJunaeb || '$ 0'}</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* COMENTARIOS PDF */}
+                            {formData.comentarios && (
+                                <div style={{ marginBottom: '40px', padding: '30px', border: '2px solid #E5E7EB', borderRadius: '25px', backgroundColor: '#FAFAFA' }}>
+                                    <p style={{ fontSize: '14px', fontWeight: '900', color: '#9CA3AF', textTransform: 'uppercase', marginBottom: '15px' }}>Observaciones</p>
+                                    <p style={{ fontSize: '20px', fontWeight: '600', color: '#374151', lineHeight: '1.5', whiteSpace: 'pre-wrap' }}>{formData.comentarios}</p>
+                                </div>
+                            )}
+
+                            {/* FOTO GRAN PDF */}
+                            {photo && (
+                                <div style={{ textAlign: 'center' }}>
+                                    <p style={{ fontSize: '14px', fontWeight: '900', color: '#9CA3AF', textTransform: 'uppercase', marginBottom: '20px', letterSpacing: '2px' }}>Evidencia Fotográfica del Cierre</p>
+                                    <img src={photo} style={{ width: '100%', borderRadius: '30px', border: '8px solid #F3F4F6' }} />
+                                </div>
+                            )}
+
+                            <div style={{ marginTop: '60px', textAlign: 'center', borderTop: '3px dashed #E5E7EB', paddingTop: '30px' }}>
+                                <p style={{ fontSize: '14px', color: '#9CA3AF', fontWeight: '900', textTransform: 'uppercase', letterSpacing: '8px' }}>Documento Oficial</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
